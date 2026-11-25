@@ -6,7 +6,7 @@ For each preprocessed run, the script
 (1) loads one of nilearn's strategies, optionally adjusted
 (2) reads the TR from the JSON sidecar
 (3) regresses the confounds out within fMRIPrep's brain mask
-(4) writes a BIDS-derivative-style output plus a JSON sidecar describing exactly what was done,
+(4) writes a BIDS-derivative-style output and a JSON sidecar describing exactly what was done,
 and a QC table.
 
 Requirements: pip install nilearn
@@ -25,20 +25,23 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from joblib import Parallel, delayed
+from joblib import Parallel, delayed # for parallel processing
 
-import nibabel as nib
-from nilearn.image import clean_img, smooth_img
-import nilearn
-from nilearn.interfaces.fmriprep import load_confounds_strategy
+import nibabel as nib # NIfTI reading/writing, reads image headers
+import nilearn # necessary to read version
+from nilearn.image import clean_img, smooth_img # confound regression, censoring, temporal filtering, standardization smoothing
+from nilearn.interfaces.fmriprep import load_confounds_strategy # selects regressors of preset strategy from fMRIPrep's confounds file, builds censoring mask
 
 # Presets and overrides
 # simple:       24 motion parameters, WM/CSF means, cosine drift regressors
 # scrubbing:    as simple with 8 WM/CSF parameters, 
-#               plus censoring of volumes with FD > 0.2 mm or std DVARS > 3 (and segments < 5 volumes)
+#               plus censoring of volumes with FD > 0.5 mm or std DVARS > 1.5 (and segments < 5 volumes)
 # compcor:      24 motion parameters, anatomical CompCor, cosines
 # ica_aroma:    #TODO: uses slightly different outputs, currently not implemented
+# global signal regression can be added with --global-signal
 PRESETS = {"simple", "scrubbing", "compcor"} #, "ica_aroma"}
+
+# maps argparse attibute names to keyword names that load_confounds_strategy expects
 OVERRIDES = {
     "motion": "motion",
     "wm_csf": "wm_csf",
@@ -52,10 +55,28 @@ log = logging.getLogger("denoise")
 
 # Locate files
 def entities(path: Path): 
+    """Parse the BIDS key-value entitites from a file name. 
+    
+    E.g., "sub-01_ses-1-task-rest_space-MNI_desc-preproc_bold.nii.gz"
+    -> {"sub": "01", "ses": "1", "task": "rest", "space": MNI", "desc": "preproc"}
+
+    Extensions are ignored. 
+    """
     return dict(re.findall(r"([a-zA-Z]+)-([a-zA-Z0-9]+)", path.name.split(".")[0]))
 
 def find_runs(fmriprep_dir: Path, space: str, res: str, participants: list[str],
               tasks: list[str], sessions: list[str]):
+    """Return all preprocessed BOLD runs matching the space, resolution, and filters. 
+
+    Parameters
+    ----------
+    fmriprep_dir : root of the fMRIPrep derivatives
+    space        : output space label
+    res          : resolution label
+    participants, tasks, sessions: optional lists for search filtering
+
+    Returns a sorted list of paths. 
+    """
     participants = [p.removeprefix("sub-") for p in participants or []]
     tasks = [t.removeprefix("task-") for t in tasks or []]
     sessions = [s.removeprefix("ses-") for s in sessions or []]
@@ -75,6 +96,11 @@ def find_runs(fmriprep_dir: Path, space: str, res: str, participants: list[str],
     return keep
 
 def get_tr(bold: Path):
+    """Returns the repetition time (seconds) of a BOLD run. 
+
+    If there is "RepetitionTime" in the JSON sidecar, it is taken. 
+    Else, 4th voxel dimension of NIfTI header (with a warning).
+    """
     sidecar = replace_fn(bold, "_bold", "_bold.json")
     if sidecar.exists():
         meta = json.loads(sidecar.read_text())
@@ -85,11 +111,16 @@ def get_tr(bold: Path):
     return tr
 
 def get_mask(bold: Path):
+    """Returns fMRIPrep's mask for this run, or None if it does not exist.
+    """
     desc = re.search(r"_desc-[a-zA-Z0-9]+_bold", bold.name).group(0)
     mask = replace_fn(bold, str(desc), "_desc-brain_mask.nii.gz")
     return mask if mask.exists() else None
 
 def replace_fn(bold: Path, old: str, new: str):
+    """Returns a sibling path of `bold` with `old` replaced by `new`. 
+    Strips the extension first, so `new` has to carry an extension. 
+    """
     name = bold.name
     for extension in (".nii.gz", ".nii"):
         if name.endswith(extension):
@@ -98,14 +129,37 @@ def replace_fn(bold: Path, old: str, new: str):
     return bold.with_name(name.replace(old, new))
 
 # Denoise a single run
-def denoise_run(bold: Path, fmriprep_dir: Path, out_dir: Path, strategy: str,
+def denoise_run(bold: Path, fmriprep_dir: Path, out_dir: Path, *,
+                strategy: str,
                 overrides: dict, smoothing: float | None, 
                 standardize: bool, low_pass: float, high_pass: float,
-                max_censored: float, overwrite: bool)-> dict:
+                max_censored: float, overwrite: bool) -> dict:
+    """Denoise one BOLD run and write the outputs. Returns one QC row (dict).
     
+    Parameters
+    ----------
+    bold         : path to the file
+    fmriprep_dir : fMRIPrep root, used to mirror the folder structure
+    out_dir      : output root for this strategy (includes the label)
+    strategy     : nilearn preste name ("simple", "scrubbing", "compcor")
+    overrides    : dict of preset options to change, passed to load_confounds_strategy
+    smoothing    : Gaussian FWHM in mm applied before cleaning
+    standardize  : "zscore_sample", "psc", or None
+    low_pass     : low-pass cut-off in Hz or None
+    high_pass    : high-pass cut-off in Hz or None
+    max_censored : maximum fraction of censored volumes
+    overwrite    : if False, skips runs with existing output
+
+    QC dict has always status: "ok", "skipped_exists", "excluded_motion", or "error". 
+    """
+
+    # Mirror the input folder structure
     bold_rel = bold.relative_to(fmriprep_dir) 
+    # e.g., "_desc-preproc_bold" is replaced by "_desc-denoised_bold"
     desc = re.search(r"_desc-[a-zA-Z0-9]+_bold", bold.name).group(0)
     out_file = out_dir / bold_rel.parent / replace_fn(bold, desc, "_desc-denoised_bold.nii.gz").name
+
+    # start QC row, other fields are added when confounds are loaded
     qc = dict(participant=entities(bold)["sub"],
               run=bold.name, output=str(out_file), status="ok")
 
@@ -114,55 +168,73 @@ def denoise_run(bold: Path, fmriprep_dir: Path, out_dir: Path, strategy: str,
         qc["status"] = "skipped_exists"
         return qc
 
-    # joblib runs this function in separate worker processes
+    # joblib runs this function in separate worker processes, configure logger for workers
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
+
+    # catch failures in single runs, log, and record
     try:
-        tr = get_tr(bold)
-        mask = get_mask(bold)
+        tr = get_tr(bold) # get TR
+        mask = get_mask(bold) # get fMRIPrep's mask
         if mask is None:
             log.warning("%s: no brain mask found, cleaning all voxels", bold.name)
 
+        # find matching confound timeseries and select important columns for selected strategy
+        # sample_mask: indices of volumes to keep after censoring
         confounds, sample_mask = load_confounds_strategy(str(bold), denoise_strategy=strategy, **overrides)
 
+        # save volume numbers before censoring
         n_vols = len(confounds)
         n_kept = n_vols if sample_mask is None else len(sample_mask)
         frac_censored = 1 - n_kept / n_vols
-        conf_tsv = bold.with_name(re.sub(r"_space-.*_bold\.nii(\.gz)?$", "_desc-confounds_timeseries.tsv", bold.name))
 
+        # read framewise displacement directly from confounds file for QC table
+        conf_tsv = bold.with_name(re.sub(r"_space-.*_bold\.nii(\.gz)?$", "_desc-confounds_timeseries.tsv", bold.name))
         fd = pd.read_csv(conf_tsv, sep="\t")["framewise_displacement"]
+
+        # update QC table
         qc.update(tr=tr, n_volumes=n_vols, n_kept=n_kept,
                   pct_censored=round(100*frac_censored, 1),
                     n_regressors=confounds.shape[1],
-                    dof_left=n_kept - confounds.shape[1],
+                    dof_left=n_kept - confounds.shape[1], # dof_left: degrees of freedom (volumes minus regressors)
                     mean_fd=round(float(fd.mean()), 3))
 
+        # exclude runs with too much censoring
         if frac_censored > max_censored:
             log.warning("%s: %.0f%% of volumes censored (> %.0f%%), skipped", 
                         bold.name, 100 * frac_censored, 100 * max_censored)
             qc["status"] = "excluded_motion"
             return qc
+
+        # if there are as many regressors as volumes left, exclude run
         if qc["dof_left"] < 1:
             raise ValueError(f"more regressors ({confounds.shape[1]}) than retained volumes ({n_kept})")
 
+        # optional smoothing
         img = bold
         if smoothing:
             img = smooth_img(str(bold), fwhm=smoothing)
 
+        # confound regression by nilearn's clean_img
+        # (a) removes censored volumes
+        # (b) filtering and regression together
+        # (c) clean voxels inside the mask
         cleaned = clean_img(img, confounds=confounds, detrend=False,
                             standardize=standardize, low_pass=low_pass, high_pass=high_pass,
                             t_r = tr, mask_img = mask, clean__sample_mask = sample_mask,
         )
 
         out_file.parent.mkdir(parents=True, exist_ok=True)
+
         # reset header because nilearn resets the 4th zoom
         cleaned.header.set_zooms(cleaned.header.get_zooms()[:3] + (tr,))
         cleaned.header.set_xyzt_units("mm", "sec")
         cleaned.to_filename(out_file)
 
-
+        # save regressors used so analysis can be reproduced
         confounds.to_csv(replace_fn(out_file, "_desc-denoised_bold",
                                     "_desc-denoised_regressors.tsv"), sep = "\t", index=False)
 
+        # BIDS-style sidecar documenting processing
         sidecar = dict(
             Sources=[str(bold_rel)],
             RepetitionTime=tr,
@@ -189,11 +261,28 @@ def denoise_run(bold: Path, fmriprep_dir: Path, out_dir: Path, strategy: str,
 
 # QC tables
 def tmp_write(path: Path, text: str):
+    """Write `text` to `Path` atomically. 
+    
+    The text goes to a hidden temporary file first which is then renamed over the target. 
+    Parallel jobs never leave half-written files behind. 
+
+    Written by Claude. 
+    """
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     tmp.write_text(text)
     os.replace(tmp, path)
     
 def write_qc(out_dir: Path, qc_df: pd.DataFrame):
+    """Write per-participant QC tables and rebuild dataset-wide table. 
+    
+    Per participant: rows from this call are merged with existing table,s
+    so re-running subset of participants or runs updates only those rows
+    (except for skipped_exists}. 
+
+    Datset-wide tsv is rebuilt from all per-participant tables afterwards. 
+
+    Written by Claude. 
+    """
     for sub, rows in qc_df.groupby("participant"):
         f = out_dir / f"sub-{sub}" / f"sub-{sub}_desc-denoising_qc.tsv"
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -202,6 +291,8 @@ def write_qc(out_dir: Path, qc_df: pd.DataFrame):
             new = rows[~((rows["status"] == "skipped_exists") & rows["run"].isin(old["run"]))]
             rows = pd.concat([old[~old["run"].isin(new["run"])], new])
         tmp_write(f, rows.sort_values("run").convert_dtypes().to_csv(sep="\t", index=False))
+
+    # concatenate all per-participant tables
     parts = [pd.read_csv(f, sep="\t", dtype={"participant": str}) 
              for f in sorted(out_dir.glob("sub-*/sub-*_desc-denoising_qc.tsv"))]
     tmp_write(out_dir / "denoising_qc.tsv", 
@@ -209,42 +300,64 @@ def write_qc(out_dir: Path, qc_df: pd.DataFrame):
 
 # CLI
 def parse_args(argv = None):
+    """Define and parse command-line options. 
+    """
     #TODO: Add help? 
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
+    # positional arguments
     p.add_argument("fmriprep_dir", type=Path)
     p.add_argument("output_dir", type=Path)
+
+    # nilearn presets and overrides
     p.add_argument("--strategy", default = "simple", choices=PRESETS)
     p.add_argument("--global-signal", choices=["basic", "power2", "derivatives", "full"])
     p.add_argument("--wm-csf", choices=["basic", "power2", "derivatives", "full"])
     p.add_argument("--motion", choices=["basic", "power2", "derivatives", "full"])
-    p.add_argument("--space", default = "MNI152NLin2009cAsym")
-    p.add_argument("--res", default = "2", help="resolution label of the fMRIPrep output (res-2); empty for native resolution")
     p.add_argument("--fd-threshold", type=float, help="only for --strategy scrubbing")
     p.add_argument("--std-dvars-threshold", type=float, help="only for --strategy scrubbing")
+
+    # which files
+    p.add_argument("--space", default = "MNI152NLin2009cAsym")
+    p.add_argument("--res", default = "2", help="resolution label of the fMRIPrep output (res-2); empty for native resolution")
     p.add_argument("--participant", nargs="+")
     p.add_argument("--session", nargs="+")
     p.add_argument("--task", nargs="+")
+
+    # cleaning options passed to nilearn's clean_img
     p.add_argument("--low-pass", type=float, default=None)
     p.add_argument("--high-pass", type=float, default=None)
     p.add_argument("--smoothing", type=float, default=None)
     p.add_argument("--standardize", choices=["zscore_sample", "psc"], default=None)
-    p.add_argument("--max_censored", type=float, default=0.5)
+
+    # run exclusion
+    p.add_argument("--max-censored", type=float, default=0.5)
+
+    # parallelism
     p.add_argument("--n-jobs", type=int, default=1)
+
+    # re-running
     p.add_argument("--overwrite", action="store_true")
+
     return p.parse_args(argv)
 
 def main(argv=None):
+    """Command-line interface. Run the whole pipeline. 
+    Exit codes: 0 = ok, 1 = no runs found, 2 = some runs failed. 
+    """
     args = parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
 
+    # keep only overrides the user set
     overrides = {kw: getattr(args, opt) for opt, kw in OVERRIDES.items() if getattr(args, opt) is not None}
+
+    # output subfolder name, sorted
     label = "_".join([args.strategy] + [f"{k}--{v}" for k, v in sorted(overrides.items())])
 
+    # absolute paths
     fmriprep_dir = args.fmriprep_dir.resolve()
     out_dir = args.output_dir.resolve() / label
-
 
     runs = find_runs(fmriprep_dir, args.space, args.res, args.participant, args.task, args.session)
     if not runs:
@@ -253,14 +366,23 @@ def main(argv=None):
 
     log.info("Strategy '%s' %s: %d run(s) to process", args.strategy, overrides or "(preset defaults)", len(runs))
 
+    # process runs in parallel, pass cleaning options by name
     qc = Parallel(n_jobs=args.n_jobs)(
-        delayed(denoise_run)(r, fmriprep_dir, out_dir, args.strategy, overrides,
-                        args.low_pass, args.high_pass, args.smoothing, args.standardize,
-                        args.max_censored, args.overwrite)
+        delayed(denoise_run)(r, fmriprep_dir, out_dir, 
+                             strategy=args.strategy, 
+                             overrides=overrides,
+                             smoothing=args.smoothing,
+                             standardize=args.standardize,
+                             low_pass=args.low_pass, 
+                             high_pass=args.high_pass, 
+                             max_censored=args.max_censored,
+                             overwrite=args.overwrite,
+        ) 
         for r in runs)
     qc_df = pd.DataFrame(qc)
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    # QC tables and BIDS dataset description required for derivatives folder
     write_qc(out_dir, qc_df)
     tmp_write(out_dir / "dataset_description.json", json.dumps(dict(
             Name = f"fMRIPrep denoised",
@@ -271,6 +393,8 @@ def main(argv=None):
 
     counts = qc_df["status"].value_counts().to_dict()
     log.info("Finished: %s QC table: %s", counts, out_dir / "denoising_qc.tsv")
+
+    # non-zero exist if any run failed
     return 0 if "error" not in counts else 2
 
 if __name__ == "__main__":
