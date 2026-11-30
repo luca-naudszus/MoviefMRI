@@ -53,12 +53,12 @@ OVERRIDES = {
 # Logger
 log = logging.getLogger("denoise")
 
-# Locate files
+# Helper functions for file locations
 def entities(path: Path): 
     """Parse the BIDS key-value entitites from a file name. 
     
     E.g., "sub-01_ses-1-task-rest_space-MNI_desc-preproc_bold.nii.gz"
-    -> {"sub": "01", "ses": "1", "task": "rest", "space": MNI", "desc": "preproc"}
+    -> {"sub": "01", "ses": "1", "task": "rest", "space": "MNI", "desc": "preproc"}
 
     Extensions are ignored. 
     """
@@ -132,7 +132,7 @@ def replace_fn(bold: Path, old: str, new: str):
 def denoise_run(bold: Path, fmriprep_dir: Path, out_dir: Path, *,
                 strategy: str,
                 overrides: dict, smoothing: float | None, 
-                standardize: bool, low_pass: float, high_pass: float,
+                standardize: str | None, low_pass: float, high_pass: float,
                 max_censored: float, overwrite: bool) -> dict:
     """Denoise one BOLD run and write the outputs. Returns one QC row (dict).
     
@@ -191,12 +191,12 @@ def denoise_run(bold: Path, fmriprep_dir: Path, out_dir: Path, *,
         conf_tsv = bold.with_name(re.sub(r"_space-.*_bold\.nii(\.gz)?$", "_desc-confounds_timeseries.tsv", bold.name))
         fd = pd.read_csv(conf_tsv, sep="\t")["framewise_displacement"]
 
-        # update QC table
+        # update QC table 
         qc.update(tr=tr, n_volumes=n_vols, n_kept=n_kept,
                   pct_censored=round(100*frac_censored, 1),
                     n_regressors=confounds.shape[1],
                     dof_left=n_kept - confounds.shape[1], # dof_left: degrees of freedom (volumes minus regressors)
-                    mean_fd=round(float(fd.mean()), 3))
+                    mean_fd=round(float(fd.mean()), 3)) # mean framewise displacement
 
         # exclude runs with too much censoring
         if frac_censored > max_censored:
@@ -205,7 +205,7 @@ def denoise_run(bold: Path, fmriprep_dir: Path, out_dir: Path, *,
             qc["status"] = "excluded_motion"
             return qc
 
-        # if there are as many regressors as volumes left, exclude run
+        # if there are as many regressors as volumes left, raise error
         if qc["dof_left"] < 1:
             raise ValueError(f"more regressors ({confounds.shape[1]}) than retained volumes ({n_kept})")
 
@@ -394,7 +394,7 @@ def main(argv=None):
     counts = qc_df["status"].value_counts().to_dict()
     log.info("Finished: %s QC table: %s", counts, out_dir / "denoising_qc.tsv")
 
-    # non-zero exist if any run failed
+    # non-zero exit if any run failed
     return 0 if "error" not in counts else 2
 
 if __name__ == "__main__":
