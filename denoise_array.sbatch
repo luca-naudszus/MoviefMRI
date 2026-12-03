@@ -6,8 +6,6 @@
 #        ls -d /cluster/work/gess/sbs/MoviefMRI/data/derivatives/fmriprep/sub-*/ | xargs -n1 basename \
 #            | sed 's/^sub-//' > participants.txt
 #   2. create the log folder:  mkdir -p logs
-#   3. submit with the array size matching the list (%20 = max 20 at once): #SL: Omitting %20 will run all participants, but SLURM will queue them anyways
-#        sbatch --array=1-$(wc -l < participants.txt)%20 denoise_array.sbatch
 #
 #SBATCH --job-name=denoise
 #SBATCH --cpus-per-task=2
@@ -23,12 +21,13 @@ source /cluster/work/gess/sbs/MoviefMRI/code/versions.sh
 module load "$STACK_MODULE" "$PYTHON_MODULE"
 set -euo pipefail
 
+#TODO: participants.txt in /data
 SUB=$(sed -n "${SLURM_ARRAY_TASK_ID}p" /cluster/work/gess/sbs/MoviefMRI/code/participants.txt)
 echo "Array task ${SLURM_ARRAY_TASK_ID}: sub-${SUB}"
 
 "$DENOISE_VENV/bin/python" "$SCRIPT" "$FMRIPREP_DIR" "$OUT_DIR" \
     --participant "$SUB" \
-    --task Rest \
+    --task Rest \ 
     --strategy compcor \
     --low-pass 0.1 \
     --high-pass 0.008 \

@@ -15,6 +15,8 @@ Preset nilearn definitions and which options each one accepts:
 https://nilearn.github.io/stable/modules/generated/nilearn.interfaces.fmriprep.load_confounds_strategy.html
 
 """
+#-- 
+# basic packages
 import argparse
 import json
 import logging
@@ -22,15 +24,18 @@ import os
 import re
 import sys
 from pathlib import Path
-
+#--
+# basic scientific packages
 import numpy as np
 import pandas as pd
 from joblib import Parallel, delayed # for parallel processing
-
+# --
+# neuronal data packages
 import nibabel as nib # NIfTI reading/writing, reads image headers
 import nilearn # necessary to read version
 from nilearn.image import clean_img, smooth_img # confound regression, censoring, temporal filtering, standardization smoothing
 from nilearn.interfaces.fmriprep import load_confounds_strategy # selects regressors of preset strategy from fMRIPrep's confounds file, builds censoring mask
+from nilearn.masking import apply_mask, unmask
 
 # Presets and overrides
 # simple:       24 motion parameters, WM/CSF means, cosine drift regressors
@@ -143,7 +148,7 @@ def denoise_run(bold: Path, fmriprep_dir: Path, out_dir: Path, *,
     out_dir      : output root for this strategy (includes the label)
     strategy     : nilearn preste name ("simple", "scrubbing", "compcor")
     overrides    : dict of preset options to change, passed to load_confounds_strategy
-    smoothing    : Gaussian FWHM in mm applied before cleaning
+    smoothing    : Gaussian FWHM in mm applied after cleaning
     standardize  : "zscore_sample", "psc", or None
     low_pass     : low-pass cut-off in Hz or None
     high_pass    : high-pass cut-off in Hz or None
@@ -160,8 +165,10 @@ def denoise_run(bold: Path, fmriprep_dir: Path, out_dir: Path, *,
     out_file = out_dir / bold_rel.parent / replace_fn(bold, desc, "_desc-denoised_bold.nii.gz").name
 
     # start QC row, other fields are added when confounds are loaded
-    qc = dict(participant=entities(bold)["sub"],
-              run=bold.name, output=str(out_file), status="ok")
+    ents = entities(bold)
+    qc = dict(participant=ents["sub"], session=ents.get("ses"),
+              task=ents.get("task"), run=bold.name, 
+              output=str(out_file), status="ok")
 
     if out_file.exists() and not overwrite:
         log.info("skip (exists): %s", out_file.name)
@@ -209,19 +216,23 @@ def denoise_run(bold: Path, fmriprep_dir: Path, out_dir: Path, *,
         if qc["dof_left"] < 1:
             raise ValueError(f"more regressors ({confounds.shape[1]}) than retained volumes ({n_kept})")
 
-        # optional smoothing
-        img = bold
-        if smoothing:
-            img = smooth_img(str(bold), fwhm=smoothing)
-
         # confound regression by nilearn's clean_img
         # (a) removes censored volumes
         # (b) filtering and regression together
         # (c) clean voxels inside the mask
-        cleaned = clean_img(img, confounds=confounds, detrend=False,
+        img = clean_img(bold, confounds=confounds, detrend=False,
                             standardize=standardize, low_pass=low_pass, high_pass=high_pass,
                             t_r = tr, mask_img = mask, clean__sample_mask = sample_mask,
         )
+
+        # optional smoothing
+        cleaned = img
+        if smoothing:
+            cleaned = smooth_img(img, fwhm=smoothing)
+            # smoothing spreads signal outside the brain mask, set voxels back to 0
+            #TODO: what about standardization then?
+            if mask is not None:
+                cleaned = unmask(apply_mask(cleaned, mask), mask)
 
         out_file.parent.mkdir(parents=True, exist_ok=True)
 
@@ -260,6 +271,8 @@ def denoise_run(bold: Path, fmriprep_dir: Path, out_dir: Path, *,
     return qc
 
 # QC tables
+QC_STR_COLUMNS = {"participant": str, "session": str, "task": str}
+
 def tmp_write(path: Path, text: str):
     """Write `text` to `Path` atomically. 
     
@@ -287,13 +300,13 @@ def write_qc(out_dir: Path, qc_df: pd.DataFrame):
         f = out_dir / f"sub-{sub}" / f"sub-{sub}_desc-denoising_qc.tsv"
         f.parent.mkdir(parents=True, exist_ok=True)
         if f.exists():
-            old = pd.read_csv(f, sep="\t", dtype={"participant": str})
+            old = pd.read_csv(f, sep="\t", dtype=QC_STR_COLUMNS)
             new = rows[~((rows["status"] == "skipped_exists") & rows["run"].isin(old["run"]))]
             rows = pd.concat([old[~old["run"].isin(new["run"])], new])
         tmp_write(f, rows.sort_values("run").convert_dtypes().to_csv(sep="\t", index=False))
 
     # concatenate all per-participant tables
-    parts = [pd.read_csv(f, sep="\t", dtype={"participant": str}) 
+    parts = [pd.read_csv(f, sep="\t", dtype=QC_STR_COLUMNS) 
              for f in sorted(out_dir.glob("sub-*/sub-*_desc-denoising_qc.tsv"))]
     tmp_write(out_dir / "denoising_qc.tsv", 
               pd.concat(parts).convert_dtypes().to_csv(sep="\t", index=False))
@@ -323,7 +336,7 @@ def parse_args(argv = None):
     p.add_argument("--res", default = "2", help="resolution label of the fMRIPrep output (res-2); empty for native resolution")
     p.add_argument("--participant", nargs="+")
     p.add_argument("--session", nargs="+")
-    p.add_argument("--task", nargs="+")
+    p.add_argument("--task", nargs="+", help="only these tasks; leave out to process all tasks")
 
     # cleaning options passed to nilearn's clean_img
     p.add_argument("--low-pass", type=float, default=None)
@@ -359,10 +372,13 @@ def main(argv=None):
     fmriprep_dir = args.fmriprep_dir.resolve()
     out_dir = args.output_dir.resolve() / label
 
+    # leaving out --task processes all tasks
     runs = find_runs(fmriprep_dir, args.space, args.res, args.participant, args.task, args.session)
     if not runs:
         log.error("No matching runs in %s (space=%s).", fmriprep_dir, args.space)
         return 1
+    tasks_found = sorted({entities(r).get("task") or "?" for r in runs})
+    log.info("Tasks found (%d): %s", len(tasks_found), ",".join(tasks_found))
 
     log.info("Strategy '%s' %s: %d run(s) to process", args.strategy, overrides or "(preset defaults)", len(runs))
 
