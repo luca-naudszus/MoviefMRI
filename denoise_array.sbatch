@@ -27,7 +27,6 @@ echo "Array task ${SLURM_ARRAY_TASK_ID}: sub-${SUB}"
 
 "$DENOISE_VENV/bin/python" "$SCRIPT" "$FMRIPREP_DIR" "$OUT_DIR" \
     --participant "$SUB" \
-    --task Rest \ 
     --strategy compcor \
     --low-pass 0.1 \
     --high-pass 0.008 \
