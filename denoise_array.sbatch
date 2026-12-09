@@ -9,8 +9,8 @@
 #
 #SBATCH --job-name=denoise
 #SBATCH --cpus-per-task=2
-#SBATCH --mem-per-cpu=8G
-#SBATCH --time=01:00:00
+#SBATCH --mem-per-cpu=16G
+#SBATCH --time=01:30:00
 #SBATCH --output=/cluster/work/gess/sbs/MoviefMRI/code/logs/denoise_%A_%a.out
 
 FMRIPREP_DIR=/cluster/work/gess/sbs/MoviefMRI/data/derivatives/fmriprep
@@ -28,6 +28,7 @@ echo "Array task ${SLURM_ARRAY_TASK_ID}: sub-${SUB}"
 "$DENOISE_VENV/bin/python" "$SCRIPT" "$FMRIPREP_DIR" "$OUT_DIR" \
     --participant "$SUB" \
     --strategy compcor \
+    --n-compcor 5 \
     --low-pass 0.1 \
     --high-pass 0.008 \
     --n-jobs "${SLURM_CPUS_PER_TASK}"
