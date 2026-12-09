@@ -329,7 +329,7 @@ def parse_args(argv = None):
     p.add_argument("--global-signal", choices=["basic", "power2", "derivatives", "full"])
     p.add_argument("--wm-csf", choices=["basic", "power2", "derivatives", "full"])
     p.add_argument("--motion", choices=["basic", "power2", "derivatives", "full"])
-    p.add_argument("--n_compcor", type=int, help="number of aCompCor components (only for --strategy compcor; preset: all)")
+    p.add_argument("--n-compcor", type=int, help="number of aCompCor components (only for --strategy compcor; preset: all)")
     p.add_argument("--fd-threshold", type=float, help="only for --strategy scrubbing")
     p.add_argument("--std-dvars-threshold", type=float, help="only for --strategy scrubbing")
 
