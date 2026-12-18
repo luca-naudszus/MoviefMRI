@@ -31,7 +31,7 @@ def find_runs(denoised_dir: Path, participants: list[str] | None) -> list[Path]:
     return runs
 
 def parcellate_run(bold: Path, denoised_dir: Path, fmriprep_dir: Path, out_dir: Path, 
-                   atlas_img: Path, atlas_table: pd.DataFrame, seg_label: str) -> str:
+                   atlas_img: Path, atlas_tsv: Path, atlas_table: pd.DataFrame, seg_label: str) -> str:
     """Parcellate one run. Returns a status: "ok" or "error". """
     rel = bold.relative_to(denoised_dir)
     out_tsv = out_dir / rel.parent / bold.name.replace(
@@ -68,7 +68,7 @@ def parcellate_run(bold: Path, denoised_dir: Path, fmriprep_dir: Path, out_dir: 
         out_tsv.with_suffix(".json").write_text(json.dumps(dict)(
             Sources=[str(rel)],
             Atlas=str(atlas_img),
-            AtlasTable=str(atlas_table),
+            AtlasTable=str(atlas_tsv),
             Strategy="mean over voxels inside the fMRIPrep brain mask",
             MissingParcels=missing,
             RepetitionTime=sidecar.get("RepetitionTime"),
@@ -98,7 +98,7 @@ def main(argv = None) -> int:
 
     status = [parcellate_run(r, denoised_dir, args.fmriprep_dir.resolve(),
                              args.output_dir.resolve(), args.atlas_img.resolve(), 
-                             atlas_table, args.seg_label) 
+                             args.atlas_tsv.resolve(), atlas_table, args.seg_label) 
                              for r in runs]
     
     counts = pd.Series(status).value_counts().to_dict()
