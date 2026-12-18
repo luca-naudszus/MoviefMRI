@@ -99,15 +99,14 @@ def parcellate_run(bold: Path, denoised_dir: Path, fmriprep_dir: Path, out_dir: 
 
 def main(argv = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDecriptionHelpFormatter)
-    #TODO: Add help?
-    p.add_argument("denoised_dir", type=Path)
-    p.add_argument("fmriprep_dir", type=Path)
-    p.add_argument("output_dir", type=Path)
-    p.add_argument("--atlas-img", type=Path, required=True)
-    p.add_argument("--atlas-tsv", type=Path, required=True)
-    p.add_argument("--seg-label", default="Schaefer400x7")
-    p.add_argument("--participant", nargs="+")
-    p.add_argument("--overwrite", action="store_true")
+    p.add_argument("denoised_dir", type=Path, help="denoise.py output folder of one strategy")
+    p.add_argument("fmriprep_dir", type=Path, help="fMRIPrep folder, used for the brain masks")
+    p.add_argument("output_dir", type=Path, help="output for parcel time series")
+    p.add_argument("--atlas-img", type=Path, required=True, help="atlas NFfTI (dseg)")
+    p.add_argument("--atlas-tsv", type=Path, required=True, help="atlas label table (columns index, name)")
+    p.add_argument("--seg-label", default="Schaefer400x7", help="atlas name for output files")
+    p.add_argument("--participant", nargs="+", help="optional, can be empty")
+    p.add_argument("--overwrite", action="store_true", help="overwrite existing outputs")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
 
