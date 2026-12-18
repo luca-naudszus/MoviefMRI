@@ -19,7 +19,7 @@ from nilearn.maskers import NiftiLabelsMasker
 # initiate logger
 log = logging.getLogger("parcellate")
 
-SUFFIX_IN = "desc-denoised_bold.nii.gz"
+SUFFIX_IN = "_desc-denoised_bold.nii.gz"
 
 # find runs
 def find_runs(denoised_dir: Path, participants: list[str] | None) -> list[Path]:
