@@ -91,6 +91,7 @@ def parcellate_run(bold: Path, denoised_dir: Path, fmriprep_dir: Path, out_dir: 
             MissingParcels=missing,
             RepetitionTime=sidecar.get("RepetitionTime"),
         ), indent=2)
+        log.info("done: %s (%d volumes x %d parcels, %d missing)", out_tsv.name, df.shape[0], df.shape[1], len(missing))
         return "ok"
     except Exception as e:
         log.error("%s failed: %s", bold.name, e)
@@ -126,6 +127,7 @@ def main(argv = None) -> int:
     if space and f"tpl-{space.removeprefix('space-')}" not in args.atlas_img.name:
         log.warning("data are in %s, but the atlas file name does not mention that template", space)
 
+    log.info("%d run(s) to parcellate", len(runs))
     status = [parcellate_run(r, denoised_dir, args.fmriprep_dir.resolve(),
                              args.output_dir.resolve(), args.atlas_img.resolve(), 
                              args.atlas_tsv.resolve(), atlas_table, args.seg_label, args.overwrite) 
