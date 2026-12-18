@@ -48,10 +48,15 @@ def parcellate_run(bold: Path, denoised_dir: Path, fmriprep_dir: Path, out_dir: 
         source = fmriprep_dir / sidecar["Sources"][0]
         mask = source.with_name(source.name.replace("_desc-preproc_bold.nii.gz",
                                                     "_desc-brain_mask.nii.gz"))
+        if not mask.exists():
+            raise FileNotFoundError(f"brain mask not found: {mask}")
         
         # Average over voxels of each parcel inside the brain mask
         img_hdr = nib.load(bold)
         atl = nib.load(atlas_img)
+        if img_hdr.shape[:3] != atl.shape[:3]:
+            log.warning("%s: atlas and data grids differ, atlas will be resampled", bold.name)
+
         masker = NiftiLabelsMasker(labels_img=str(atlas_img),
                                    lut=atlas_table[["index", "name"]],
                                    mask_img = str(mask), strategy="mean", 
@@ -98,9 +103,20 @@ def main(argv = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
 
     atlas_table = pd.read_csv(args.atlas_tsv, sep="\t")
+    if not {"index", "name"} <= set(atlas_table.columns):
+        log.error("atlas table needs the columns 'index' and 'name'")
+        return 1
 
     denoised_dir = args.denoised_dir.resolve()
     runs = find_runs(denoised_dir, args.participant)
+    if not runs:
+        log.error("No denoised runs found in %s", denoised_dir)
+        return 1
+
+    # Warn if atlas and data are in different template spaces
+    space = next((e for e in runs[0].name.split("_") if e.startswith("space-")), "")
+    if space and f"tpl-{space.removeprefix('space-')}" not in args.atlas_img.name:
+        log.warning("data are in %s, but the atlas file name does not mention that template", space)
 
     status = [parcellate_run(r, denoised_dir, args.fmriprep_dir.resolve(),
                              args.output_dir.resolve(), args.atlas_img.resolve(), 
