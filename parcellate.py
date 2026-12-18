@@ -19,6 +19,16 @@ from nilearn.maskers import NiftiLabelsMasker
 # initiate logger
 log = logging.getLogger("parcellate")
 
+SUFFIX_IN = "desc-denoised_bold.nii.gz"
+
+# find runs
+def find_runs(denoised_dir: Path, participants: list[str]) -> list[Path]:
+    """Returns all denoised BOLD files"""
+    runs = sorted(denoised_dir.glob(f"sub-*/**/func/*{SUFFIX_IN}"))
+    wanted = {p.removeprefix("sub-") for p in participants}
+    runs = [r for r in runs if r.name.split("_")[0].removeprefix("sub-") in wanted]
+    return runs
+
 def main(argv = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDecriptionHelpFormatter)
     #TODO: Add arguments!
