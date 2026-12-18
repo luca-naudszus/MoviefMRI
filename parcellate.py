@@ -63,9 +63,10 @@ def parcellate_run(bold: Path, denoised_dir: Path, fmriprep_dir: Path, out_dir: 
             log.warning("%s: atlas and data grids differ, atlas will be resampled", bold.name)
 
         # Average over voxels of each parcel inside the brain mask
-        masker = NiftiLabelsMasker(labels_img=str(atlas_img),
-                                   lut=atlas_table[["index", "name"]],
-                                   mask_img = str(mask), strategy="mean", 
+        masker = NiftiLabelsMasker(labels_img=str(atlas_img), # labels
+                                   lut=atlas_table[["index", "name"]], # look-up table
+                                   mask_img = str(mask), # brain mask
+                                   strategy="mean", # strategy: "mean", "median" (or "sum", "minimum", "maxmum", "variance", "standard_deviation")
                                    standardize=None, detrend=False,
                                    )
         ts = masker.fit_transform(str(bold))
