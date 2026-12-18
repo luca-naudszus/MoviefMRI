@@ -65,6 +65,15 @@ def parcellate_run(bold: Path, denoised_dir: Path, fmriprep_dir: Path, out_dir: 
         df.to_csv(out_tsv, sep="\t", index=False, na_rep="n/a")
 
         # Return sidecar
+        out_tsv.with_suffix(".json").write_text(json.dumps(dict)(
+            Sources=[str(rel)],
+            Atlas=str(atlas_img),
+            AtlasTable=str(atlas_table),
+            Strategy="mean over voxels inside the fMRIPrep brain mask",
+            MissingParcels=missing,
+            RepetitionTime=sidecar.get("RepetitionTime"),
+        ), indent=2)
+        return "ok"
     except Exception as e:
         log.error("%s failed: %s", bold.name, e)
         return "error"
