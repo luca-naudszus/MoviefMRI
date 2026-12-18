@@ -79,6 +79,7 @@ def parcellate_run(bold: Path, denoised_dir: Path, fmriprep_dir: Path, out_dir: 
                         bold.name, len(missing), ", ".join(missing))
         
         # Save output
+        out_tsv.parent.mkdir(parents=True, exist_ok=True)
         df.to_csv(out_tsv, sep="\t", index=False, na_rep="n/a")
 
         # Return sidecar
