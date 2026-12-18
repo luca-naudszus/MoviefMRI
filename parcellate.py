@@ -59,7 +59,7 @@ def parcellate_run(bold: Path, denoised_dir: Path, fmriprep_dir: Path, out_dir: 
         atl = nib.load(atlas_img)
 
         # Warn if atlas and data are on different grids (nilearn will then resample the atlas to the data)
-        if img_hdr.shape[:3] != atl.shape[:3]:
+        if img_hdr.shape[:3] != atl.shape[:3] or not np.allclose(img_hdr.affine, atl.affine):
             log.warning("%s: atlas and data grids differ, atlas will be resampled", bold.name)
 
         # Average over voxels of each parcel inside the brain mask
