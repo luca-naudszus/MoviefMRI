@@ -34,7 +34,7 @@ def parcellate_run(bold: Path, denoised_dir: Path, fmriprep_dir: Path, out_dir: 
                    atlas_img: Path, atlas_table: pd.DataFrame, seg_label: str) -> str:
     """Parcellate one run. Returns a status: "ok" or "error". """
     rel = bold.relative_to(denoised_dir)
-    out_tsv = out_dir / rel.parent. / bold.name.replace(
+    out_tsv = out_dir / rel.parent / bold.name.replace(
         SUFFIX_IN, f"_seg-{seg-label}_stat-mean_timeseries.tsv"
     )
     try: 
@@ -55,6 +55,7 @@ def parcellate_run(bold: Path, denoised_dir: Path, fmriprep_dir: Path, out_dir: 
         ts = masker.fit_transform(str(bold))
 
         # Put columns back in atlas order, missing parcels become NA. 
+
         # Return sidecar
     except Exception as e:
         log.error("%s failed: %s", bold.name, e)
