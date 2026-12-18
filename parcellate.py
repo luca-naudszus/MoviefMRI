@@ -30,7 +30,8 @@ def find_runs(denoised_dir: Path, participants: list[str] | None) -> list[Path]:
         runs = [r for r in runs if r.name.split("_")[0].removeprefix("sub-") in wanted]
     return runs
 
-def parcellate_run(bold: Path, denoised_dir: Path, out_dir: Path, atlas_table: pd.DataFrame, seg_label: str) -> str:
+def parcellate_run(bold: Path, denoised_dir: Path, fmriprep_dir: Path, 
+                   out_dir: Path, atlas_table: pd.DataFrame, seg_label: str) -> str:
     """Parcellate one run. Returns a status: "ok" or "error". """
     rel = bold.relative_to(denoised_dir)
     out_tsv = out_dir / rel.parent. / bold.name.replace(
@@ -38,6 +39,11 @@ def parcellate_run(bold: Path, denoised_dir: Path, out_dir: Path, atlas_table: p
     )
     try: 
         # Find brain mask
+        sidecar = json.loads(bold.with_name(bold.name.replace(".nii.gz", ".json")).read_text())
+        source = fmriprep_dir / sidecar["Sources"][0]
+        mask = source.with_name(source.name.replace("_desc-preproc_bold.nii.gz",
+                                                    "_desc-brain_mask.nii.gz"))
+        
         # Average over voxels of each parcel inside the brain mask
         # Put columns back in atlas order, missing parcels become NA. 
         # Return sidecar
