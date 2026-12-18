@@ -54,7 +54,15 @@ def parcellate_run(bold: Path, denoised_dir: Path, fmriprep_dir: Path, out_dir: 
                                    )
         ts = masker.fit_transform(str(bold))
 
-        # Put columns back in atlas order, missing parcels become NA. 
+        # Put columns back in atlas order. 
+        found = [masker.region_names_[i] for i in range(ts.shape[1])]
+        df = pd.DataFrame(ts, columns=found).reindex(columns=atlas_table["name"])
+        missing = df.columns[df.isna().all()].tolist()
+        if missing: 
+            log.warning("%s: %d parcel(s) without voxels in the brain mask: %s", 
+                        bold.name, len(missing), ", ".join(missing))
+        # Save output
+        df.to_csv(out_tsv, sep="\t", index=False, na_rep="n/a")
 
         # Return sidecar
     except Exception as e:
