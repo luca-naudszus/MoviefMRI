@@ -29,6 +29,21 @@ def find_runs(denoised_dir: Path, participants: list[str]) -> list[Path]:
     runs = [r for r in runs if r.name.split("_")[0].removeprefix("sub-") in wanted]
     return runs
 
+def parcellate_run(bold: Path, denoised_dir: Path, out_dir: Path, atlas_table: pd.DataFrame, seg_label: str) -> str:
+    """Parcellate one run. Returns a status: "ok" or "error". """
+    rel = bold.relative_to(denoised_dir)
+    out_tsv = out_dir / rel.parent. / bold.name.replace(
+        SUFFIX_IN, f"_seg-{seg-label}_stat-mean_timeseries.tsv"
+    )
+    try: 
+        # Find brain mask
+        # Average over voxels of each parcel inside the brain mask
+        # Put columns back in atlas order, missing parcels become NA. 
+        # Return sidecar
+    except Exception as e:
+        log.error("%s failed: %s", bold.name, e)
+        return "error"
+
 def main(argv = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDecriptionHelpFormatter)
     #TODO: Add arguments!
