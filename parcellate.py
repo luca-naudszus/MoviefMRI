@@ -3,17 +3,19 @@
 Extract parcel time series from denoised BOLD runs (output of denoise.py).
 """
 
-# important basic packages
+# basic packages
 import argparse
 import json
 import logging
 import sys
 from pathlib import Path
 
-# important neuroimaging packages
-import nibabel as nib
+# scientific computing
 import numpy as np
 import pandas as pd
+
+# neuroimaging packages
+import nibabel as nib
 from nilearn.maskers import NiftiLabelsMasker
 
 # initiate logger
@@ -44,6 +46,7 @@ def parcellate_run(bold: Path, denoised_dir: Path, fmriprep_dir: Path, out_dir: 
     
     try: 
         # Find brain mask
+        # The denoised sidecar says which fMRIPrep file the run came from, the brain mask will sit there. 
         sidecar = json.loads(bold.with_name(bold.name.replace(".nii.gz", ".json")).read_text())
         source = fmriprep_dir / sidecar["Sources"][0]
         mask = source.with_name(source.name.replace("_desc-preproc_bold.nii.gz",
@@ -51,12 +54,15 @@ def parcellate_run(bold: Path, denoised_dir: Path, fmriprep_dir: Path, out_dir: 
         if not mask.exists():
             raise FileNotFoundError(f"brain mask not found: {mask}")
         
-        # Average over voxels of each parcel inside the brain mask
+
         img_hdr = nib.load(bold)
         atl = nib.load(atlas_img)
+
+        # Warn if atlas and data are on different grids (nilearn will then resample the atlas to the data)
         if img_hdr.shape[:3] != atl.shape[:3]:
             log.warning("%s: atlas and data grids differ, atlas will be resampled", bold.name)
 
+        # Average over voxels of each parcel inside the brain mask
         masker = NiftiLabelsMasker(labels_img=str(atlas_img),
                                    lut=atlas_table[["index", "name"]],
                                    mask_img = str(mask), strategy="mean", 
@@ -71,6 +77,7 @@ def parcellate_run(bold: Path, denoised_dir: Path, fmriprep_dir: Path, out_dir: 
         if missing: 
             log.warning("%s: %d parcel(s) without voxels in the brain mask: %s", 
                         bold.name, len(missing), ", ".join(missing))
+        
         # Save output
         df.to_csv(out_tsv, sep="\t", index=False, na_rep="n/a")
 
