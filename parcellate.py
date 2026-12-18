@@ -31,12 +31,17 @@ def find_runs(denoised_dir: Path, participants: list[str] | None) -> list[Path]:
     return runs
 
 def parcellate_run(bold: Path, denoised_dir: Path, fmriprep_dir: Path, out_dir: Path, 
-                   atlas_img: Path, atlas_tsv: Path, atlas_table: pd.DataFrame, seg_label: str) -> str:
-    """Parcellate one run. Returns a status: "ok" or "error". """
+                   atlas_img: Path, atlas_tsv: Path, atlas_table: pd.DataFrame, seg_label: str, 
+                   overwrite: bool) -> str:
+    """Parcellate one run. Returns a status: "ok", "skipped_exists", or "error". """
     rel = bold.relative_to(denoised_dir)
     out_tsv = out_dir / rel.parent / bold.name.replace(
         SUFFIX_IN, f"_seg-{seg_label}_stat-mean_timeseries.tsv"
     )
+    if out_tsv.exists() and not overwrite:
+        log.info("skip (exists): %s", out_tsv.name)
+        return "skipped_exists"
+    
     try: 
         # Find brain mask
         sidecar = json.loads(bold.with_name(bold.name.replace(".nii.gz", ".json")).read_text())
@@ -88,6 +93,7 @@ def main(argv = None) -> int:
     p.add_argument("--atlas-tsv", type=Path, required=True)
     p.add_argument("--seg-label", default="Schaefer400x7")
     p.add_argument("--participant", nargs="+")
+    p.add_argument("--overwrite", action="store_true")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
 
@@ -98,7 +104,7 @@ def main(argv = None) -> int:
 
     status = [parcellate_run(r, denoised_dir, args.fmriprep_dir.resolve(),
                              args.output_dir.resolve(), args.atlas_img.resolve(), 
-                             args.atlas_tsv.resolve(), atlas_table, args.seg_label) 
+                             args.atlas_tsv.resolve(), atlas_table, args.seg_label, args.overwrite) 
                              for r in runs]
     
     counts = pd.Series(status).value_counts().to_dict()
