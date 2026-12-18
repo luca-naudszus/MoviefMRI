@@ -22,11 +22,12 @@ log = logging.getLogger("parcellate")
 SUFFIX_IN = "desc-denoised_bold.nii.gz"
 
 # find runs
-def find_runs(denoised_dir: Path, participants: list[str]) -> list[Path]:
-    """Returns all denoised BOLD files"""
+def find_runs(denoised_dir: Path, participants: list[str] | None) -> list[Path]:
+    """Returns all denoised BOLD files, optionally only for some participants."""
     runs = sorted(denoised_dir.glob(f"sub-*/**/func/*{SUFFIX_IN}"))
-    wanted = {p.removeprefix("sub-") for p in participants}
-    runs = [r for r in runs if r.name.split("_")[0].removeprefix("sub-") in wanted]
+    if participants: 
+        wanted = {p.removeprefix("sub-") for p in participants}
+        runs = [r for r in runs if r.name.split("_")[0].removeprefix("sub-") in wanted]
     return runs
 
 def parcellate_run(bold: Path, denoised_dir: Path, out_dir: Path, atlas_table: pd.DataFrame, seg_label: str) -> str:
