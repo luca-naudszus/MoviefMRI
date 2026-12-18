@@ -80,18 +80,27 @@ def parcellate_run(bold: Path, denoised_dir: Path, fmriprep_dir: Path, out_dir: 
 
 def main(argv = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDecriptionHelpFormatter)
-    #TODO: Add arguments!
+    #TODO: Add help?
+    p.add_argument("denoised_dir", type=Path)
+    p.add_argument("fmriprep_dir", type=Path)
+    p.add_argument("output_dir", type=Path)
+    p.add_argument("--atlas-img", type=Path, required=True)
+    p.add_argument("--atlas-tsv", type=Path, required=True)
+    p.add_argument("--seg-label", default="Schaefer400x7")
+    p.add_argument("--participant", nargs="+")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
 
     atlas_table = pd.read_csv(args.atlas_tsv, sep="\t")
 
     denoised_dir = args.denoised_dir.resolve()
-    #TODO: Write find_runs()
     runs = find_runs(denoised_dir, args.participant)
 
-    #TODO: Write parcellate_run()
-    status = [parcellate_run(r, denoised_dir, atlas_table, args.seg_label) for r in runs]
+    status = [parcellate_run(r, denoised_dir, args.fmriprep_dir.resolve(),
+                             args.output_dir.resolve(), args.atlas_img.resolve(), 
+                             atlas_table, args.seg_label) 
+                             for r in runs]
+    
     counts = pd.Series(status).value_counts().to_dict()
     log.info("Finished: %s", counts)
     return 0 if "error" not in counts else 2
