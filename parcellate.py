@@ -84,14 +84,14 @@ def parcellate_run(bold: Path, denoised_dir: Path, fmriprep_dir: Path, out_dir: 
         df.to_csv(out_tsv, sep="\t", index=False, na_rep="n/a")
 
         # Return sidecar
-        out_tsv.with_suffix(".json").write_text(json.dumps(dict)(
+        out_tsv.with_suffix(".json").write_text(json.dumps(dict(
             Sources=[str(rel)],
             Atlas=str(atlas_img),
             AtlasTable=str(atlas_tsv),
             Strategy="mean over voxels inside the fMRIPrep brain mask",
             MissingParcels=missing,
             RepetitionTime=sidecar.get("RepetitionTime"),
-        ), indent=2)
+        ), indent=2))
         log.info("done: %s (%d volumes x %d parcels, %d missing)", out_tsv.name, df.shape[0], df.shape[1], len(missing))
         return "ok"
     except Exception as e:
@@ -99,7 +99,7 @@ def parcellate_run(bold: Path, denoised_dir: Path, fmriprep_dir: Path, out_dir: 
         return "error"
 
 def main(argv = None) -> int:
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDecriptionHelpFormatter)
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDesscriptionHelpFormatter)
     p.add_argument("denoised_dir", type=Path, help="denoise.py output folder of one strategy")
     p.add_argument("fmriprep_dir", type=Path, help="fMRIPrep folder, used for the brain masks")
     p.add_argument("output_dir", type=Path, help="output for parcel time series")
